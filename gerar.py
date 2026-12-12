@@ -121,6 +121,39 @@ def antt():
         return None
 
 
+QA = ('[out:json][timeout:900];area["ISO3166-1"="BR"][admin_level=2]->.br;('
+      'node["traffic_calming"~"^(bump|hump|table|cushion|yes)$"](area.br);'
+      'node["barrier"="toll_booth"](area.br);way["barrier"="toll_booth"](area.br););out center tags;')
+LOMB = {"bump", "hump", "table", "cushion", "yes"}
+
+
+def avisos():
+    corpo = urllib.parse.urlencode({"data": QA})
+    for url, metodo in SERVIDORES:
+        for tentativa in range(2):
+            try:
+                raw = baixar(url, corpo.encode()) if metodo == "POST" else baixar(url + "?" + corpo)
+                el = json.loads(raw).get("elements") or []
+                if len(el) > 1000:
+                    lomb, ped = [], []
+                    for e in el:
+                        t = e.get("tags") or {}
+                        lat = e.get("lat", (e.get("center") or {}).get("lat"))
+                        lon = e.get("lon", (e.get("center") or {}).get("lon"))
+                        if lat is None:
+                            continue
+                        if t.get("barrier") == "toll_booth":
+                            ped.append([round(lat, 5), round(lon, 5), (t.get("name") or "")[:40]])
+                        elif t.get("traffic_calming") in LOMB:
+                            lomb.append([round(lat, 5), round(lon, 5)])
+                    print(f"Avisos: {len(lomb)} lombadas, {len(ped)} pedágios de {url}")
+                    return {"ts": int(time.time() * 1000), "lomb": lomb, "ped": ped}
+            except Exception as e:
+                print(f"avisos {url} falhou: {e}", file=sys.stderr)
+            time.sleep(20)
+    return None
+
+
 def main():
     try:
         antigo = json.load(open("radares.json"))
@@ -136,6 +169,9 @@ def main():
         dados["ts"] = antigo.get("ts", dados["ts"])
     json.dump(dados, open("radares.json", "w"), separators=(",", ":"))
     print(f"radares.json: {len(lista_osm)} OSM + {len(lista_antt)} ANTT")
+    a = avisos()
+    if a:
+        json.dump(a, open("avisos.json", "w"), separators=(",", ":"))
 
 
 if __name__ == "__main__":
